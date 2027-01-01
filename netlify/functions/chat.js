@@ -1,9 +1,10 @@
+
 exports.handler = async function (event) {
   if (event.httpMethod !== "POST") {
     return {
       statusCode: 405,
       body: JSON.stringify({
-        error: "Method not allowed"
+        error: "POST request required"
       })
     };
   }
@@ -23,14 +24,35 @@ exports.handler = async function (event) {
     const body = JSON.parse(event.body || "{}");
 
     const message = body.message || "नमस्ते";
-    const image = body.image || null;
+    let image = body.image || null;
+    let mimeType = "image/jpeg";
+
+    // अगर image data URL के रूप में आई है
+    if (image && image.startsWith("data:")) {
+      const match = image.match(
+        /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.*)$/
+      );
+
+      if (!match) {
+        return {
+          statusCode: 400,
+          body: JSON.stringify({
+            error: "तस्वीर का फॉर्मेट सही नहीं है।"
+          })
+        };
+      }
+
+      mimeType = match[1];
+      image = match[2];
+    }
 
     const parts = [
       {
         text:
-          "तुम AI Robot हो। हमेशा आसान और साफ हिंदी में जवाब दो। " +
-          "यूजर से बातचीत करो और उसके सवाल का सही जवाब दो। " +
-          "अगर तस्वीर दी गई है तो उसमें दिखाई देने वाली चीजों को पहचानो। " +
+          "तुम AI Robot हो, एक समझदार हिंदी Voice Assistant। " +
+          "हमेशा आसान और साफ हिंदी में जवाब दो। " +
+          "जवाब छोटा, उपयोगी और बातचीत जैसा रखो। " +
+          "अगर तस्वीर भेजी गई है तो उसमें दिख रही चीजों को पहचानकर बताओ। " +
           "यूजर का सवाल: " + message
       }
     ];
@@ -38,23 +60,24 @@ exports.handler = async function (event) {
     if (image) {
       parts.push({
         inline_data: {
-          mime_type: "image/jpeg",
+          mime_type: mimeType,
           data: image
         }
       });
     }
 
     const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=" +
-        encodeURIComponent(apiKey),
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
       {
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
         },
         body: JSON.stringify({
           contents: [
             {
+              role: "user",
               parts: parts
             }
           ]
@@ -68,20 +91,28 @@ exports.handler = async function (event) {
       console.error("Gemini API Error:", result);
 
       return {
-        statusCode: 502,
+        statusCode: response.status >= 500 ? 502 : 400,
         body: JSON.stringify({
           error:
             result.error?.message ||
-            "Gemini API में समस्या है।"
+            "Gemini API से जवाब नहीं मिला।"
         })
       };
     }
 
-    const reply =
-      result.candidates?.[0]?.content?.parts
-        ?.map(part => part.text || "")
-        .join("") ||
-      "मुझे जवाब नहीं मिला। दोबारा पूछिए।";
+    const reply = result.candidates?.[0]?.content?.parts
+      ?.map(part => part.text || "")
+      .join("")
+      .trim();
+
+    if (!reply) {
+      return {
+        statusCode: 502,
+        body: JSON.stringify({
+          error: "AI से खाली जवाब मिला। दोबारा कोशिश करें।"
+        })
+      };
+    }
 
     return {
       statusCode: 200,
